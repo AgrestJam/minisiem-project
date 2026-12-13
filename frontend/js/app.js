@@ -283,8 +283,16 @@ function renderHostsAdminTable(hosts) {
 }
 
 // =====================================================================
-// TODO (Etap 1): Tabela oraz formularz Rejestru Reputacji IP (IoC)
+// ETAP 1 (ZROBIONE): Tabela oraz formularz Rejestru Reputacji IP (IoC)
 // =====================================================================
+
+function formatUtcTimestamp(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return String(value ?? "--");
+  }
+  return `${date.toISOString().slice(0, 19).replace("T", " ")} UTC`;
+}
 
 function renderIocsAdminTable(iocs) {
   const tbody = document.querySelector("#iocListAdmin");
@@ -307,10 +315,69 @@ function renderIocsAdminTable(iocs) {
     return;
   }
 
-  // TODO (Etap 1): Zbuduj wiersze tabeli `#iocListAdmin` wzorując się na `renderHostsAdminTable`:
-  // - wyświetl `ip_address`, odznakę `status` (`badge-trusted` / `badge-banned` / `badge-unknown`),
-  //   `notes` oraz czytelny znacznik `last_seen`,
-  // - dodaj akcje zmiany statusu (`iocsApi.update`) oraz usunięcia (`askDeleteConfirmation` + `iocsApi.remove`).
+  for (const ioc of iocs) {
+    const statusSelect = createEl("select", {
+      attrs: { "aria-label": `Status reputacji dla adresu ${ioc.ip_address}` },
+    });
+    for (const optionValue of ["UNKNOWN", "TRUSTED", "BANNED"]) {
+      statusSelect.appendChild(
+        createEl("option", { text: optionValue, attrs: { value: optionValue } })
+      );
+    }
+    statusSelect.value = ioc.status;
+    statusSelect.addEventListener("change", async () => {
+      try {
+        await iocsApi.update(ioc.id, { status: statusSelect.value });
+        showConfigStatus(
+          `Zmieniono status reputacji adresu ${ioc.ip_address} na ${statusSelect.value}.`,
+          "success"
+        );
+        await loadIocsAdmin();
+      } catch (err) {
+        showConfigStatus(err.message, "error");
+        statusSelect.value = ioc.status;
+      }
+    });
+
+    const deleteBtn = createEl("button", {
+      className: ["siem-btn", "siem-btn-danger"],
+      text: "Usuń",
+      attrs: { type: "button" },
+    });
+    deleteBtn.addEventListener("click", () => {
+      askDeleteConfirmation(
+        `Czy na pewno chcesz usunąć adres IP ${ioc.ip_address} z rejestru reputacji?`,
+        async () => {
+          await iocsApi.remove(ioc.id);
+          showConfigStatus(`Usunięto adres IP ${ioc.ip_address} z rejestru.`, "success");
+          await loadIocsAdmin();
+        }
+      );
+    });
+
+    const badgeClass =
+      ioc.status === "TRUSTED" ? "badge-trusted" : ioc.status === "BANNED" ? "badge-banned" : "badge-unknown";
+
+    tbody.appendChild(
+      createEl("tr", {
+        children: [
+          createEl("td", { className: "siem-mono", text: ioc.ip_address }),
+          createEl("td", {
+            children: [
+              createEl("span", { className: ["siem-badge", badgeClass], text: ioc.status }),
+            ],
+          }),
+          createEl("td", { text: ioc.notes || "--" }),
+          createEl("td", { className: "siem-muted", text: formatUtcTimestamp(ioc.last_seen) }),
+          createEl("td", {
+            children: [
+              createEl("div", { className: "siem-host-actions", children: [statusSelect, deleteBtn] }),
+            ],
+          }),
+        ],
+      })
+    );
+  }
 }
 
 async function loadIocsAdmin() {
@@ -549,8 +616,14 @@ export function initApp() {
   onLoginSuccess((user) => {
     guestNotice?.classList.add("hidden");
     navTabs?.classList.remove("hidden");
-    // TODO (Etap 1 — RBAC w UI): Ukryj przycisk zakładki `#navConfig`
-    // klasą `.hidden`, jeżeli `user?.role !== "ADMIN"` (i odkryj go dla roli `"ADMIN"`).
+
+    // Etap 1 (ZROBIONE) — RBAC w UI: zakładka "Konfiguracja" jest widoczna
+    // wyłącznie dla roli ADMIN; dla analityka jest ukrywana klasą .hidden.
+    const configTab = document.querySelector("#navConfig");
+    if (configTab) {
+      configTab.classList.toggle("hidden", user?.role !== "ADMIN");
+    }
+
     setActiveView("dashboard");
     refreshAllData();
   });
