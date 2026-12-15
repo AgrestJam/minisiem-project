@@ -1,14 +1,15 @@
 """
 Schematy walidacji i serializacji Pydantic v2 dla systemu miniSIEM (app/schemas/siem.py).
 
-Gotowy wzorzec w starterze:
+Wzorzec gotowy ze startera:
 - Schematy `HostCreate`, `HostUpdate`, `HostResponse` (przykład użycia `Field`, `Literal[...]`,
   `@field_validator` z modułem `ipaddress` oraz `ConfigDict(from_attributes=True)`).
 
-TODO (Etap 1):
-Wzorując się na schematach `Host*`, zaimplementuj pozostałe schematy (`IOCCreate`, `IOCUpdate`,
-`IOCResponse`, `TelemetryResponse`, `LogFetchResponse`, `AlertResponse`) zgodnie z kontraktem
-w `miniSIEM_specyfikacja.md` (Sekcja 3.2).
+Zaimplementowano w Etapie 1 (kontrakt z Sekcji 3.2 `miniSIEM_specyfikacja.md`):
+- `IOCCreate`, `IOCUpdate`, `IOCResponse` — rejestr reputacji adresów IP (`ip_registry`).
+- `TelemetryResponse` — bieżące metryki kondycji maszyny (CPU, RAM, dysk, uptime, status).
+- `LogFetchResponse` — podsumowanie pojedynczego uruchomienia potoku pobrania i analizy logów.
+- `AlertResponse` — serializacja pojedynczego incydentu (tabela alertów + modal `raw_log`).
 """
 import ipaddress
 from datetime import datetime
@@ -69,10 +70,81 @@ class HostResponse(BaseModel):
 
 
 # =====================================================================
-# 2. TODO (Etap 1): Schematy Rejestru IP — IOCCreate, IOCUpdate, IOCResponse
+# 2. ETAP 1 (ZROBIONE): Schematy Rejestru IP — IOCCreate, IOCUpdate, IOCResponse
 # =====================================================================
+
+class IOCCreate(BaseModel):
+    """Schema wejścia dla dodania nowego adresu do rejestru reputacji."""
+
+    ip_address: str
+    status: Literal["TRUSTED", "BANNED", "UNKNOWN"] = "UNKNOWN"
+    notes: str | None = Field(default=None, max_length=255)
+
+    @field_validator("ip_address")
+    @classmethod
+    def validate_ip_address(cls, value: str) -> str:
+        """Waliduje poprawność formatu IPv4/IPv6 (ValueError -> HTTP 422 w FastAPI)."""
+        return str(ipaddress.ip_address(value.strip()))
+
+
+class IOCUpdate(BaseModel):
+    """Schema częściowej aktualizacji wpisu — wszystkie pola modyfikowalne są opcjonalne."""
+
+    status: Literal["TRUSTED", "BANNED", "UNKNOWN"] | None = None
+    notes: str | None = Field(default=None, max_length=255)
+
+
+class IOCResponse(BaseModel):
+    """Schema odpowiedzi serializująca obiekt ORM `IPRegistry`."""
+
+    id: int
+    ip_address: str
+    status: str
+    notes: str | None
+    last_seen: datetime
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 # =====================================================================
-# 3. TODO (Etap 1): Schematy TelemetryResponse, LogFetchResponse, AlertResponse
+# 3. ETAP 1 (ZROBIONE): Schematy TelemetryResponse, LogFetchResponse, AlertResponse
 # =====================================================================
+
+class TelemetryResponse(BaseModel):
+    """Bieżące metryki kondycji maszyny zwracane do karty hosta (Schemat 3.2 — bez tabeli ORM)."""
+
+    host_id: int
+    hostname: str
+    os_type: str
+    connection_mode: str
+    cpu_percent: float
+    ram_percent: float
+    disk_percent: float
+    uptime: str
+    status: Literal["OK", "WARNING", "OFFLINE"]
+    checked_at: datetime
+
+
+class LogFetchResponse(BaseModel):
+    """Podsumowanie pojedynczego uruchomienia potoku pobrania i analizy logów."""
+
+    host_id: int
+    fetched_records: int
+    archive_file: str | None
+    alerts_created: int
+
+
+class AlertResponse(BaseModel):
+    """Schema wyjścia pojedynczego incydentu (tabela alertów + okno podglądu `raw_log`)."""
+
+    id: int
+    host_id: int
+    timestamp: datetime
+    alert_type: str
+    source_ip: str
+    target_user: str
+    severity: str
+    message: str
+    raw_log: str
+
+    model_config = ConfigDict(from_attributes=True)
